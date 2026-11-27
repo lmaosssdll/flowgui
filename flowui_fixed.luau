@@ -1,42 +1,4 @@
--- FlowUI (OuroFlow) — пофикшенная сборка для penablox RECODE.
--- База: оригинальный Source.luau (форк OuroFlow от joustingmatch, на нём
--- строились AZOTH v1-v3.4). Отличие от оригинала: внутри вшит адаптер среды
--- (блок [pena fix] сразу после `return (function()`), который чинит падение
--- сборки окна в penablox RECODE:
---   ReplicatedStorage.SharedEngine.o.co:4: invalid argument #2 to 'insert'
---   (number expected, got table)
--- При загрузке библиотека сама реально пробует table.insert(t, v) и
--- TweenService:Create; обходные пути включаются только там, где среда сломана.
---
--- Как использовать:
---   1) залить этот файл в свой репозиторий GitHub;
---   2) в asd.lua указать raw-ссылку на него:
---      local FLOWUI_URL = "https://raw.githubusercontent.com/<user>/<repo>/<branch>/<file>.luau"
---   3) либо грузить напрямую: loadstring(game:HttpGet(FLOWUI_URL))()
--- На здоровой среде поведение не отличается от оригинала.
--- Диагностика после загрузки: глобальная таблица __PENA_ENV
--- ({ insertOK = true/false, tweenOK = true/false }).
---
--- OuroFlow UI library (the fork by joustingmatch that AZOTH v1-v3.4 was built on).
--- Recovered 2026-10-27 from the author's own Example.luau, which embeds the full
--- library (lines 3-19583 of the example). The upstream repo was deleted by its
--- author; this copy was downloaded by the user before the deletion.
-return (function()
--- ============================================================================
--- [pena fix] адаптер среды, вшитый в библиотеку (для penablox RECODE).
--- Движковая обёртка (ReplicatedStorage.SharedEngine.o.co) ломает две операции:
---   1) table.insert(t, v) — 2-арг форма уходит в движок как (t, v, nil):
---      позиция = v (таблица) -> "invalid argument #2 to 'insert'
---      (number expected, got table)";
---   2) TweenService:Create — keyed-инсерт с прокси-инстансом на 2-м месте,
---      та же ошибка.
--- Обе операции реально пробуются ниже; библиотека подстраивается сама:
---   * сломан insert -> локальная тень `table`: 2-арг вставка идёт как
---     t[#t + 1] = a (мимо движковой обёртки), 3-арг остаётся движковой;
---   * сломан tween  -> хелпер tween() ставит duration = 0 (мгновенная запись
---     свойств, без TweenService:Create); прямой Create (пульс клавиши) —
---     обёрнут в pcall.
--- ============================================================================
+
 local __penaRealTable = table
 local __penaInsertOK = pcall(function()
     local t = {}
