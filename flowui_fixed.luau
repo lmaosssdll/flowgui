@@ -3,9 +3,11 @@
 -- на нём строились AZOTH v1-v3.4). В отличие от оригинала, библиотека вообще
 -- не содержит двух операций, на которых VM penablox RECODE падает при сборке
 -- окна с "invalid argument #2 to 'insert' (number expected, got table)":
---   1) table.insert(t, v) в 2-арг форме — все такие вставки переписаны как
---      прямая запись t[#t + 1] = v; 3-арг table.insert(t, позиция, значение)
---      движок поддерживает, поэтому оставлен как есть;
+--   1) table.insert — удалены ВСЕ формы, включая 3-арг (вставка по позиции):
+--      2-арг переписаны как прямая запись t[#t + 1] = v, позиционные — через
+--      собственный helper pinsert (сдвиг хвоста циклом, чистый Luau). Плюс
+--      тихий полифил Luau-функций table (find/pack/clone/clear/unpack) на
+--      случай, если sandbox-клон table их не знает;
 --   2) TweenService:Create / TweenInfo — удалены целиком и заменены
 --      собственным твин-движком [pena tween]: те же кривые easing (формулы
 --      1:1 как у Roblox), покадровый драйвер на RunService.Heartbeat,
@@ -26,7 +28,7 @@
 -- в строку "local function tween(object, props, duration, ...)", эту строку
 -- больше не найдёт и анимации не отключит.
 -- Диагностика после загрузки: глобальная таблица __PENA_ENV
--- ({ insertOK = true, tweenOK = true }).
+-- ({ insertOK = true, tweenOK = true, version = 3 }).
 --
 -- OuroFlow UI library (the fork by joustingmatch that AZOTH v1-v3.4 was built on).
 -- Recovered 2026-10-27 from the author's own Example.luau, which embeds the full
@@ -35,7 +37,69 @@
 return (function()
 -- Диагностика для загрузчика: обе опасные операции из библиотеки удалены.
 pcall(function()
-    __PENA_ENV = { insertOK = true, tweenOK = true }
+    __PENA_ENV = { insertOK = true, tweenOK = true, version = 3 }
+end)
+-- Вставка по позиции без table.insert: VM penablox RECODE падала на insert
+-- с "invalid argument #2 to 'insert' (number expected, got table)", поэтому
+-- библиотека не использует insert вовсе — ни в одной форме.
+local function pinsert(list, position, value)
+    local count = #list
+    if position >= count + 1 then
+        list[count + 1] = value
+        return
+    end
+    if position < 1 then
+        position = 1
+    end
+    for index = count, position, -1 do
+        list[index + 1] = list[index]
+    end
+    list[position] = value
+end
+-- Страховка: если sandbox-клон table собран по старому списку функций и не
+-- знает Luau-специфичных find/pack/clone/clear/unpack — тихо добавляем их.
+-- На здоровой среде блок ничего не делает. Если table в песочнице read-only,
+-- pcall просто глотает присвоения и библиотека работает как раньше.
+pcall(function()
+    if not table.unpack and unpack then
+        function table.unpack(list, i, j)
+            return unpack(list, i or 1, j or (list.n or #list))
+        end
+    end
+    if not table.find then
+        function table.find(list, value, init)
+            local first = init or 1
+            local count = #list
+            for index = first, count do
+                if list[index] == value then
+                    return index
+                end
+            end
+            return nil
+        end
+    end
+    if not table.pack then
+        function table.pack(...)
+            return { n = select("#", ...), ... }
+        end
+    end
+    if not table.clone then
+        function table.clone(source)
+            local copy = {}
+            for key, item in pairs(source) do
+                copy[key] = item
+            end
+            return setmetatable(copy, getmetatable(source))
+        end
+    end
+    if not table.clear then
+        function table.clear(target)
+            for key in pairs(target) do
+                target[key] = nil
+            end
+            return target
+        end
+    end
 end)
 local UserInputService = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
@@ -4540,7 +4604,7 @@ function Tab:OrderList(opts)
         local current = table.find(entries, dragging)
         if current ~= slot then
             table.remove(entries, current)
-            table.insert(entries, slot, dragging)
+            pinsert(entries, slot, dragging)
             layout(false)
         end
     end
@@ -11264,7 +11328,7 @@ function Tab:ThemeManager(opts)
             end)
         end
         local options = window:ListBackgrounds()
-        table.insert(options, 1, "None")
+        pinsert(options, 1, "None")
         background = menu:Dropdown({
             Name = "Background",
             Options = options,
@@ -11326,7 +11390,7 @@ function Tab:ThemeManager(opts)
         themes:Refresh(window:ListThemes(), true)
         if background then
             local options = window:ListBackgrounds()
-            table.insert(options, 1, "None")
+            pinsert(options, 1, "None")
             background:Refresh(options, true, true)
         end
         refreshStatus()
@@ -13716,7 +13780,7 @@ function Tab:Table(opts)
     function handle:AddRow(row, position)
         row = type(row) == "table" and row or { row }
         if tonumber(position) then
-            table.insert(handle.Rows, math.clamp(math.floor(position), 1, #handle.Rows + 1), row)
+            pinsert(handle.Rows, math.clamp(math.floor(position), 1, #handle.Rows + 1), row)
         else
             handle.Rows[#handle.Rows + 1] = row
         end
