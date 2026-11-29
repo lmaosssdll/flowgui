@@ -1,75 +1,42 @@
--- FlowUI (OuroFlow) — пофикшенная сборка для penablox RECODE.
--- База: оригинальный Source.luau (форк OuroFlow от joustingmatch, на нём
--- строились AZOTH v1-v3.4). Отличие от оригинала: внутри вшит адаптер среды
--- (блок [pena fix] сразу после `return (function()`), который чинит падение
--- сборки окна в penablox RECODE:
---   ReplicatedStorage.SharedEngine.o.co:4: invalid argument #2 to 'insert'
---   (number expected, got table)
--- При загрузке библиотека сама реально пробует table.insert(t, v) и
--- TweenService:Create; обходные пути включаются только там, где среда сломана.
+-- FlowUI (OuroFlow) — сборка для penablox RECODE без сломанных движковых
+-- операций. База: оригинальный Source.luau (форк OuroFlow от joustingmatch,
+-- на нём строились AZOTH v1-v3.4). В отличие от оригинала, библиотека вообще
+-- не содержит двух операций, на которых VM penablox RECODE падает при сборке
+-- окна с "invalid argument #2 to 'insert' (number expected, got table)":
+--   1) table.insert(t, v) в 2-арг форме — все такие вставки переписаны как
+--      прямая запись t[#t + 1] = v; 3-арг table.insert(t, позиция, значение)
+--      движок поддерживает, поэтому оставлен как есть;
+--   2) TweenService:Create / TweenInfo — удалены целиком и заменены
+--      собственным твин-движком [pena tween]: те же кривые easing (формулы
+--      1:1 как у Roblox), покадровый драйвер на RunService.Heartbeat,
+--      семантика TweenService (стартовые значения на Play, отмена
+--      конфликтующих твинов, Cancel/Play, RepeatCount с -1 = бесконечно).
+--      Анимации выглядят ровно как в оригинале, мгновенного «прыжка» нет.
+-- Пробы среды и шимы не нужны: файл ведёт себя одинаково на здоровой среде
+-- и в penablox RECODE.
 --
 -- Как использовать:
 --   1) залить этот файл в свой репозиторий GitHub;
 --   2) в asd.lua указать raw-ссылку на него:
 --      local FLOWUI_URL = "https://raw.githubusercontent.com/<user>/<repo>/<branch>/<file>.luau"
 --   3) либо грузить напрямую: loadstring(game:HttpGet(FLOWUI_URL))()
--- На здоровой среде поведение не отличается от оригинала.
+-- Примечание: у хелпера tween(object, props, seconds, style, direction, raw)
+-- третий параметр переименован (duration -> seconds) намеренно: старый
+-- загрузчик, при проваленной пробе TweenService дописывавший "duration = 0"
+-- в строку "local function tween(object, props, duration, ...)", эту строку
+-- больше не найдёт и анимации не отключит.
 -- Диагностика после загрузки: глобальная таблица __PENA_ENV
--- ({ insertOK = true/false, tweenOK = true/false }).
+-- ({ insertOK = true, tweenOK = true }).
 --
 -- OuroFlow UI library (the fork by joustingmatch that AZOTH v1-v3.4 was built on).
 -- Recovered 2026-10-27 from the author's own Example.luau, which embeds the full
 -- library (lines 3-19583 of the example). The upstream repo was deleted by its
 -- author; this copy was downloaded by the user before the deletion.
 return (function()
--- ============================================================================
--- [pena fix] адаптер среды, вшитый в библиотеку (для penablox RECODE).
--- Движковая обёртка (ReplicatedStorage.SharedEngine.o.co) ломает две операции:
---   1) table.insert(t, v) — 2-арг форма уходит в движок как (t, v, nil):
---      позиция = v (таблица) -> "invalid argument #2 to 'insert'
---      (number expected, got table)";
---   2) TweenService:Create — keyed-инсерт с прокси-инстансом на 2-м месте,
---      та же ошибка.
--- Обе операции реально пробуются ниже; библиотека подстраивается сама:
---   * сломан insert -> локальная тень `table`: 2-арг вставка идёт как
---     t[#t + 1] = a (мимо движковой обёртки), 3-арг остаётся движковой;
---   * сломан tween  -> хелпер tween() ставит duration = 0 (мгновенная запись
---     свойств, без TweenService:Create); прямой Create (пульс клавиши) —
---     обёрнут в pcall.
--- ============================================================================
-local __penaRealTable = table
-local __penaInsertOK = pcall(function()
-    local t = {}
-    local marker = {}
-    table.insert(t, marker)
-    if t[1] ~= marker then
-        error("insert(t, v) не дописал значение в конец", 0)
-    end
-end)
-local table
-if __penaInsertOK then
-    table = __penaRealTable
-else
-    table = setmetatable({}, { __index = __penaRealTable })
-    table.insert = function(t, a, b)
-        if b == nil then
-            t[#t + 1] = a
-        else
-            __penaRealTable.insert(t, a, b)
-        end
-    end
-end
-local __PENA_TWEEN_BROKEN = not pcall(function()
-    local TS = game:GetService("TweenService")
-    local f = Instance.new("Frame")
-    local tw = TS:Create(f, TweenInfo.new(0.1), { BackgroundTransparency = 1 })
-    if type(tw) == "table" and tw.Play then tw:Play() end
-end)
+-- Диагностика для загрузчика: обе опасные операции из библиотеки удалены.
 pcall(function()
-    __PENA_ENV = { insertOK = __penaInsertOK, tweenOK = not __PENA_TWEEN_BROKEN }
+    __PENA_ENV = { insertOK = true, tweenOK = true }
 end)
--- ============================================================================
-local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
 local RunService = game:GetService("RunService")
@@ -117,7 +84,7 @@ local function finishElement(tab, opts, element, frame, kind)
     element._searchName = type(searchText) == "string" and searchText or ""
     element._searchKey = string.lower(element._searchName)
     if tab and tab._items then
-        table.insert(tab._items, element)
+        tab._items[#tab._items + 1] = element
     end
     if opts.Flag then
         Library.Flags[opts.Flag] = element
@@ -394,7 +361,7 @@ function Library:LoadFont(opts)
                 end)
             end
             if ok then
-                table.insert(faces, { name = weightName, weight = info[1], style = "normal", assetId = getcustomasset(path) })
+                faces[#faces + 1] = { name = weightName, weight = info[1], style = "normal", assetId = getcustomasset(path) }
             else
                 warn("[OuroFlow] could not download " .. weightName .. " weight of " .. name)
             end
@@ -584,8 +551,6 @@ local METRICS = {
     },
 }
 
-local tweenInfoCache = {}
-
 -- Theme bindings: every instance property painted with a theme color is
 -- remembered by theme key, so SetTheme can repaint the whole UI live.
 -- Held strongly: an Instance's Lua handle can be collected while the Instance
@@ -729,29 +694,388 @@ local function onTheme(owner, fn)
     fn()
 end
 
-local function tween(object, props, duration, style, direction, raw)
-    if __PENA_TWEEN_BROKEN then duration = 0 end
-    duration = duration or 0.2
+-- ============================================================================
+-- [pena tween] собственный твин-движок — полная замена TweenService:Create,
+-- который в VM penablox RECODE падает с "invalid argument #2 to 'insert'
+-- (number expected, got table)" (движковый keyed-инсерт с прокси-инстансом
+-- внутри Create). Здесь ни движковых инсертов, ни движковых твинов нет:
+-- чистая математика кривых + покадровый драйвер на RunService.Heartbeat.
+-- Семантика повторяет TweenService: стартовые значения снимаются в момент
+-- Play, новый твин отменяет конфликтующие (тот же объект и свойство), Cancel
+-- останавливает твин, оставляя свойство в текущем значении, Play возвращает
+-- объект в работу, RepeatCount -1 = бесконечный повтор, Reverses = каждый
+-- чётный повтор идёт назад. Кривые — те же формулы, что у Roblox.
+-- ============================================================================
+local __flowEaseC1 = 1.70158
+local __flowEaseC2 = __flowEaseC1 * 1.525
+local __flowEaseC3 = __flowEaseC1 + 1
+local __flowEaseC4 = __flowEaseC2 + 1
+
+local __flowEase = {
+    Linear = {
+        In = function(t) return t end,
+        Out = function(t) return t end,
+        InOut = function(t) return t end,
+    },
+    Sine = {
+        In = function(t) return 1 - math.cos(t * math.pi / 2) end,
+        Out = function(t) return math.sin(t * math.pi / 2) end,
+        InOut = function(t) return -(math.cos(math.pi * t) - 1) / 2 end,
+    },
+    Quad = {
+        In = function(t) return t * t end,
+        Out = function(t) return 1 - (1 - t) * (1 - t) end,
+        InOut = function(t)
+            if t < 0.5 then
+                return 2 * t * t
+            end
+            local n = -2 * t + 2
+            return 1 - n * n / 2
+        end,
+    },
+    Cubic = {
+        In = function(t) return t * t * t end,
+        Out = function(t)
+            local n = 1 - t
+            return 1 - n * n * n
+        end,
+        InOut = function(t)
+            if t < 0.5 then
+                return 4 * t * t * t
+            end
+            local n = -2 * t + 2
+            return 1 - n * n * n / 2
+        end,
+    },
+    Quart = {
+        In = function(t) return t * t * t * t end,
+        Out = function(t)
+            local n = 1 - t
+            return 1 - n * n * n * n
+        end,
+        InOut = function(t)
+            if t < 0.5 then
+                return 8 * t * t * t * t
+            end
+            local n = -2 * t + 2
+            return 1 - n * n * n * n / 2
+        end,
+    },
+    Quint = {
+        In = function(t) return t * t * t * t * t end,
+        Out = function(t)
+            local n = 1 - t
+            return 1 - n * n * n * n * n
+        end,
+        InOut = function(t)
+            if t < 0.5 then
+                return 16 * t * t * t * t * t
+            end
+            local n = -2 * t + 2
+            return 1 - n * n * n * n * n / 2
+        end,
+    },
+    Back = {
+        In = function(t)
+            return __flowEaseC3 * t * t * t - __flowEaseC1 * t * t
+        end,
+        Out = function(t)
+            local n = t - 1
+            return 1 + __flowEaseC3 * n * n * n + __flowEaseC1 * n * n
+        end,
+        InOut = function(t)
+            if t < 0.5 then
+                local n = 2 * t
+                return (n * n * (__flowEaseC4 * n - __flowEaseC2)) / 2
+            end
+            local n = 2 * t - 2
+            return (n * n * (__flowEaseC4 * n + __flowEaseC2) + 2) / 2
+        end,
+    },
+    Expo = {
+        In = function(t)
+            if t == 0 then
+                return 0
+            end
+            return 2 ^ (10 * t - 10)
+        end,
+        Out = function(t)
+            if t == 1 then
+                return 1
+            end
+            return 1 - 2 ^ (-10 * t)
+        end,
+        InOut = function(t)
+            if t == 0 or t == 1 then
+                return t
+            end
+            if t < 0.5 then
+                return 2 ^ (20 * t - 10) / 2
+            end
+            return (2 - 2 ^ (-20 * t + 10)) / 2
+        end,
+    },
+    Circular = {
+        In = function(t) return 1 - math.sqrt(1 - t * t) end,
+        Out = function(t)
+            local n = t - 1
+            return math.sqrt(1 - n * n)
+        end,
+        InOut = function(t)
+            if t < 0.5 then
+                return (1 - math.sqrt(1 - 4 * t * t)) / 2
+            end
+            local n = 2 * t - 2
+            return (math.sqrt(1 - n * n) + 1) / 2
+        end,
+    },
+    Elastic = {
+        In = function(t)
+            if t == 0 or t == 1 then
+                return t
+            end
+            return -(2 ^ (10 * t - 10)) * math.sin((t * 10 - 10.75) * 2 * math.pi / 3)
+        end,
+        Out = function(t)
+            if t == 0 or t == 1 then
+                return t
+            end
+            return 2 ^ (-10 * t) * math.sin((t * 10 - 0.75) * 2 * math.pi / 3) + 1
+        end,
+        InOut = function(t)
+            if t == 0 or t == 1 then
+                return t
+            end
+            if t < 0.5 then
+                return -(2 ^ (20 * t - 10) * math.sin((20 * t - 11.125) * 2 * math.pi / 4.5)) / 2
+            end
+            return (2 ^ (-20 * t + 10) * math.sin((20 * t - 11.125) * 2 * math.pi / 4.5)) / 2 + 1
+        end,
+    },
+    Bounce = {
+        In = function(t)
+            local n = 1 - t
+            if n < 1 / 2.75 then
+                return 1 - 7.5625 * n * n
+            elseif n < 2 / 2.75 then
+                n = n - 1.5 / 2.75
+                return 1 - 7.5625 * n * n - 0.75
+            elseif n < 2.5 / 2.75 then
+                n = n - 2.25 / 2.75
+                return 1 - 7.5625 * n * n - 0.9375
+            end
+            n = n - 2.625 / 2.75
+            return 1 - 7.5625 * n * n - 0.984375
+        end,
+        Out = function(t)
+            if t < 1 / 2.75 then
+                return 7.5625 * t * t
+            elseif t < 2 / 2.75 then
+                t = t - 1.5 / 2.75
+                return 7.5625 * t * t + 0.75
+            elseif t < 2.5 / 2.75 then
+                t = t - 2.25 / 2.75
+                return 7.5625 * t * t + 0.9375
+            end
+            t = t - 2.625 / 2.75
+            return 7.5625 * t * t + 0.984375
+        end,
+        InOut = function(t)
+            -- Самодостаточно: не ссылается на __flowEase из собственного
+            -- инициализатора (безопасно для любых компиляторов).
+            local function bounceOut(x)
+                if x < 1 / 2.75 then
+                    return 7.5625 * x * x
+                elseif x < 2 / 2.75 then
+                    x = x - 1.5 / 2.75
+                    return 7.5625 * x * x + 0.75
+                elseif x < 2.5 / 2.75 then
+                    x = x - 2.25 / 2.75
+                    return 7.5625 * x * x + 0.9375
+                end
+                x = x - 2.625 / 2.75
+                return 7.5625 * x * x + 0.984375
+            end
+            if t < 0.5 then
+                return (1 - bounceOut(1 - 2 * t)) / 2
+            end
+            -- (1 + BounceIn(2t-1)) / 2, где BounceIn(x) = 1 - bounceOut(1-x)
+            return (2 - bounceOut(1 - (2 * t - 1))) / 2
+        end,
+    },
+}
+
+-- Интерполяция значений свойств: number, Color3, UDim, UDim2, Vector2.
+local function __flowLerpValue(from, to, alpha)
+    if type(from) == "number" and type(to) == "number" then
+        return from + (to - from) * alpha
+    end
+    if type(from) ~= "table" or type(to) ~= "table" then
+        -- Несовместимые типы (или не-таблицы): без риска индексировать числа.
+        return alpha >= 1 and to or from
+    end
+    local fr, fg, fb = from.R, from.G, from.B
+    if fr and fg and fb then
+        return Color3.new(
+            fr + (to.R - fr) * alpha,
+            fg + (to.G - fg) * alpha,
+            fb + (to.B - fb) * alpha)
+    end
+    local fs, fo = from.Scale, from.Offset
+    if fs and fo then
+        return UDim.new(fs + (to.Scale - fs) * alpha, fo + (to.Offset - fo) * alpha)
+    end
+    local fx, fy = from.X, from.Y
+    if fx and fy then
+        if type(fx) == "table" and fx.Scale ~= nil then
+            return UDim2.new(
+                fx.Scale + (to.X.Scale - fx.Scale) * alpha,
+                fx.Offset + (to.X.Offset - fx.Offset) * alpha,
+                fy.Scale + (to.Y.Scale - fy.Scale) * alpha,
+                fy.Offset + (to.Y.Offset - fy.Offset) * alpha)
+        end
+        return Vector2.new(fx + (to.X - fx) * alpha, fy + (to.Y - fy) * alpha)
+    end
+    return alpha >= 1 and to or from
+end
+
+local __flowTweens = {}
+local __flowDriver = nil
+
+local function __flowSetProp(object, name, value)
+    return pcall(function()
+        object[name] = value
+    end)
+end
+
+local function __flowUnlist(target)
+    for i = #__flowTweens, 1, -1 do
+        if __flowTweens[i] == target then
+            local size = #__flowTweens
+            __flowTweens[i] = __flowTweens[size]
+            __flowTweens[size] = nil
+        end
+    end
+end
+
+local function __flowCancel(tw)
+    if not tw.cancelled then
+        tw.cancelled = true
+        __flowUnlist(tw)
+    end
+end
+
+local function __flowTick(deltaTime)
+    for i = #__flowTweens, 1, -1 do
+        local tw = __flowTweens[i]
+        tw.elapsed += deltaTime
+        if tw.elapsed >= tw.duration * tw.loopsTotal then
+            -- Готово: финал зависит от направления последнего повтора.
+            local finalKey = tw.reverses and tw.loopsTotal % 2 == 0 and 1 or 2
+            for name, pair in pairs(tw.props) do
+                __flowSetProp(tw.object, name, finalKey == 1 and pair[1] or pair[2])
+            end
+            tw.cancelled = true
+            __flowUnlist(tw)
+        else
+            local loop = math.floor(tw.elapsed / tw.duration)
+            local t = tw.elapsed / tw.duration - loop
+            local alpha = tw.ease(t)
+            if tw.reverses and loop % 2 == 1 then
+                alpha = 1 - alpha
+            end
+            for name, pair in pairs(tw.props) do
+                if not __flowSetProp(tw.object, name, __flowLerpValue(pair[1], pair[2], alpha)) then
+                    -- Инстанс уничтожен: твин больше не нужен.
+                    tw.cancelled = true
+                    __flowUnlist(tw)
+                    break
+                end
+            end
+        end
+    end
+    if #__flowTweens == 0 and __flowDriver then
+        __flowDriver:Disconnect()
+        __flowDriver = nil
+    end
+end
+
+local function __flowPlay(tw)
+    __flowCancel(tw)
+    tw.cancelled = false
+    tw.elapsed = 0
+    -- Стартовые значения — в момент Play, как у TweenService.
+    for name, pair in pairs(tw.props) do
+        local ok, current = pcall(function()
+            return tw.object[name]
+        end)
+        pair[1] = ok and current or pair[2]
+    end
+    -- Конфликты: новый твин глушит активные на тех же свойствах объекта.
+    for i = #__flowTweens, 1, -1 do
+        local other = __flowTweens[i]
+        if other.object == tw.object then
+            for name in pairs(tw.props) do
+                if other.props[name] then
+                    __flowCancel(other)
+                    break
+                end
+            end
+        end
+    end
+    if tw.duration <= 0 then
+        for name, pair in pairs(tw.props) do
+            __flowSetProp(tw.object, name, pair[2])
+        end
+        tw.cancelled = true
+        return
+    end
+    __flowTweens[#__flowTweens + 1] = tw
+    if not __flowDriver then
+        __flowDriver = RunService.Heartbeat:Connect(__flowTick)
+    end
+end
+
+local function __flowTweenCreate(object, duration, props, style, direction, repeatCount, reverses)
+    local styleName = type(style) == "string" and style or (style and style.Name) or "Quart"
+    local directionName = type(direction) == "string" and direction or (direction and direction.Name) or "Out"
+    local curve = __flowEase[styleName] or __flowEase.Quart
+    local tw = {
+        object = object,
+        duration = duration or 0.2,
+        loopsTotal = repeatCount == -1 and math.huge or ((repeatCount or 0) + 1),
+        reverses = reverses and true or false,
+        props = {},
+        cancelled = true,
+    }
+    for name, target in pairs(props) do
+        tw.props[name] = { nil, target }
+    end
+    tw.ease = curve[directionName] or curve.Out
+    function tw:Play()
+        __flowPlay(self)
+        return self
+    end
+    function tw:Cancel()
+        __flowCancel(self)
+    end
+    return tw
+end
+
+-- Тот же хелпер, что в оригинале, только поверх своего движка. Третий
+-- параметр называется seconds (было duration) — см. шапку файла.
+local function tween(object, props, seconds, style, direction, raw)
     if not raw then
         bindColors(object, props)
     end
-    if duration <= 0 then
+    seconds = seconds or 0.2
+    if seconds <= 0 then
         for key, value in pairs(props) do
             object[key] = value
         end
         return nil
     end
-    style = style or Enum.EasingStyle.Quart
-    direction = direction or Enum.EasingDirection.Out
-    local key = duration .. style.Name .. direction.Name
-    local info = tweenInfoCache[key]
-    if not info then
-        info = TweenInfo.new(duration, style, direction)
-        tweenInfoCache[key] = info
-    end
-    local t = TweenService:Create(object, info, props)
-    t:Play()
-    return t
+    return __flowTweenCreate(object, seconds, props, style, direction):Play()
 end
 
 local function create(className, props, children)
@@ -1063,7 +1387,11 @@ local ripplePool = {}
 local function ripple(button)
     local mouse = pointerPosition()
     local diameter = math.max(button.AbsoluteSize.X, button.AbsoluteSize.Y) * 2.2
-    local circle = table.remove(ripplePool)
+    local poolTop = #ripplePool
+    local circle = ripplePool[poolTop]
+    if poolTop > 0 then
+        ripplePool[poolTop] = nil
+    end
     -- A pooled circle can't be reparented if it was destroyed along the way.
     if circle and not pcall(function()
         circle.Parent = nil
@@ -1093,7 +1421,7 @@ local function ripple(button)
         end
         circle.Parent = nil
         if #ripplePool < 4 then
-            table.insert(ripplePool, circle)
+            ripplePool[#ripplePool + 1] = circle
         else
             circle:Destroy()
         end
@@ -1429,9 +1757,9 @@ function Tab:Label(opts)
         local rate = math.max(tonumber(opts.UpdateRate) or 1, 0.05)
         local running = true
         handle._listeners = handle._listeners or {}
-        table.insert(handle._listeners, function()
+        handle._listeners[#handle._listeners + 1] = function()
             running = false
-        end)
+        end
         task.spawn(function()
             while running and text_.Parent do
                 local ok, value = isolatedCall(opts.Update)
@@ -2418,7 +2746,7 @@ function Tab:Dropdown(opts)
             local picked = {}
             for _, option in ipairs(options) do
                 if selected[option] then
-                    table.insert(picked, option)
+                    picked[#picked + 1] = option
                 end
             end
             return picked
@@ -2553,7 +2881,7 @@ function Tab:Dropdown(opts)
             shown = {}
             for _, option in ipairs(options) do
                 if matches(option) then
-                    table.insert(shown, option)
+                    shown[#shown + 1] = option
                 end
             end
         end
@@ -2956,7 +3284,7 @@ function Tab:Dropdown(opts)
             end
             for item in pairs(selected) do
                 if not seen[item] then
-                    table.insert(picked, item)
+                    picked[#picked + 1] = item
                 end
             end
             return picked
@@ -4083,7 +4411,7 @@ function Tab:OrderList(opts)
                         nudge(entry, direction)
                     end
                 end)
-                table.insert(buttons, button)
+                buttons[#buttons + 1] = button
             end
         end
         grip.InputBegan:Connect(function(input)
@@ -4126,7 +4454,7 @@ function Tab:OrderList(opts)
         local pool = {}
         for _, entry in ipairs(entries) do
             pool[entry.Value] = pool[entry.Value] or {}
-            table.insert(pool[entry.Value], entry)
+            pool[entry.Value][#pool[entry.Value] + 1] = entry
         end
         local nextEntries = {}
         for index, value in ipairs(list) do
@@ -4157,7 +4485,7 @@ function Tab:OrderList(opts)
             for _, value in ipairs(pass) do
                 if (left[value] or 0) > 0 then
                     left[value] -= 1
-                    table.insert(result, value)
+                    result[#result + 1] = value
                 end
             end
         end
@@ -4312,9 +4640,9 @@ function Tab:OrderList(opts)
             endDrag(false)
         end
     end, self_)
-    table.insert(self_._listeners, function()
+    self_._listeners[#self_._listeners + 1] = function()
         endDrag(true)
-    end)
+    end
     self_._onHide = function()
         endDrag(false)
     end
@@ -4364,7 +4692,7 @@ function Tab:OrderList(opts)
             if (left[value] or 0) > 0 then
                 left[value] -= 1
             else
-                table.insert(list, value)
+                list[#list + 1] = value
             end
         end
         return list
@@ -4421,7 +4749,7 @@ local function executorReport(opts)
     local missing = {}
     for _, entry in ipairs(capabilities) do
         if type(entry[2]) ~= "function" then
-            table.insert(missing, entry[1])
+            missing[#missing + 1] = entry[1]
         end
     end
     if #missing == 0 then
@@ -4668,15 +4996,15 @@ function Library.Window(_, opts)
         end
     end
     local renderDispatch = dispatch("Render")
-    table.insert(self._connections, RunService.RenderStepped:Connect(function(deltaTime)
+    self._connections[#self._connections + 1] = RunService.RenderStepped:Connect(function(deltaTime)
         renderDispatch(deltaTime)
         for _, step in ipairs(self._frameSteps) do
             step(deltaTime)
         end
-    end))
-    table.insert(self._connections, UserInputService.InputBegan:Connect(dispatch("Began")))
-    table.insert(self._connections, UserInputService.InputChanged:Connect(dispatch("Changed")))
-    table.insert(self._connections, UserInputService.InputEnded:Connect(dispatch("Ended")))
+    end)
+    self._connections[#self._connections + 1] = UserInputService.InputBegan:Connect(dispatch("Began"))
+    self._connections[#self._connections + 1] = UserInputService.InputChanged:Connect(dispatch("Changed"))
+    self._connections[#self._connections + 1] = UserInputService.InputEnded:Connect(dispatch("Ended"))
 
     local gui = create("ScreenGui", {
         Name = opts.Name or "AirflowUI",
@@ -4966,7 +5294,7 @@ function Library.Window(_, opts)
     local function fitToasts()
         notifyHolder.Size = UDim2.new(0, math.min(280, gui.AbsoluteSize.X - 40), 1, -40)
     end
-    table.insert(self._connections, gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitToasts))
+    self._connections[#self._connections + 1] = gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitToasts)
     create("UIListLayout", {
         SortOrder = Enum.SortOrder.LayoutOrder,
         VerticalAlignment = Enum.VerticalAlignment.Bottom,
@@ -4979,12 +5307,12 @@ function Library.Window(_, opts)
     self.MaxNotifications = opts.MaxNotifications or 4
 
     self._controlsDirty = true
-    table.insert(self._connections, body.DescendantAdded:Connect(function()
+    self._connections[#self._connections + 1] = body.DescendantAdded:Connect(function()
         self._controlsDirty = true
-    end))
-    table.insert(self._connections, body.DescendantRemoving:Connect(function()
+    end)
+    self._connections[#self._connections + 1] = body.DescendantRemoving:Connect(function()
         self._controlsDirty = true
-    end))
+    end)
 
     self:SetDragStyle(opts.DragStyle or (opts.DragSkeleton == false and "Off" or "Outline"))
     self:SetIslandStyle(opts.IslandStyle)
@@ -5016,7 +5344,7 @@ function Library.Window(_, opts)
         self:_flagCreated(flag, sizeFlag)
     end
 
-    table.insert(self._connections, UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    self._connections[#self._connections + 1] = UserInputService.InputBegan:Connect(function(input, gameProcessed)
         if gameProcessed then
             return
         end
@@ -5033,7 +5361,7 @@ function Library.Window(_, opts)
                 end
             end)
         end
-    end))
+    end)
 
     pcall(function()
         if typeof(syn) == "table" and typeof(syn.protect_gui) == "function" then
@@ -5047,10 +5375,10 @@ function Library.Window(_, opts)
     self.BodyStroke.Transparency = 1
     root.Visible = false
     self:_fitToScreen(true)
-    table.insert(self._connections, gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+    self._connections[#self._connections + 1] = gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
         self:_fitToScreen()
         self:_clampToScreen()
-    end))
+    end)
     local toggleOpts = opts.ToggleButton
     if toggleOpts == nil or toggleOpts == true then
         toggleOpts = {}
@@ -5068,7 +5396,7 @@ function Library.Window(_, opts)
     end
     self._introDone = false
 
-    table.insert(Library.Windows, self)
+    Library.Windows[#Library.Windows + 1] = self
 
     if opts.Home ~= false then
         self:_buildHome(type(opts.Home) == "table" and opts.Home or {})
@@ -5093,7 +5421,7 @@ function Library.Window(_, opts)
         if not supported and not UnsupportedSkip.Saved(self.ConfigFolder, executor) then
             local block = gate.Block == true
             local folder = self.ConfigFolder
-            table.insert(prompts, {
+            prompts[#prompts + 1] = {
                 Title = gate.Title or "Unsupported executor",
                 Subtitle = executor,
                 Text = block and ((gate.Text or message) .. " This script can't run here.") or (gate.Text or message),
@@ -5106,7 +5434,7 @@ function Library.Window(_, opts)
                 Remember = function()
                     UnsupportedSkip.Save(folder, executor)
                 end,
-            })
+            }
         end
     end
     -- Custom disclaimers queue up after the executor warning, in order. Each
@@ -5127,7 +5455,7 @@ function Library.Window(_, opts)
                 local rememberable = entry.Remember ~= false and not block
                 if not (rememberable and UnsupportedSkip.DisclaimerAccepted(folder, key)) then
                     local callback = entry.Callback
-                    table.insert(prompts, {
+                    prompts[#prompts + 1] = {
                         Title = entry.Title or "Disclaimer",
                         Subtitle = entry.Subtitle,
                         Text = entry.Text or "",
@@ -5141,7 +5469,7 @@ function Library.Window(_, opts)
                         end,
                         Callback = type(callback) == "function" and callback or nil,
                         Block = block,
-                    })
+                    }
                 end
             end
         end
@@ -5207,7 +5535,7 @@ function Window:_refreshControls()
     local controls = {}
     for _, object in ipairs(self.Body:GetDescendants()) do
         if object:IsA("GuiButton") or object:IsA("TextBox") or object:GetAttribute("NoDrag") then
-            table.insert(controls, object)
+            controls[#controls + 1] = object
         end
     end
     self._controls = controls
@@ -5464,7 +5792,7 @@ function Window:_attachTooltip(element, frame)
             self:_showTooltip(element, touch)
         end)
     end
-    table.insert(element._listeners, (function()
+    element._listeners[#element._listeners + 1] = (function()
         local connections = {
             frame.MouseEnter:Connect(function()
                 if usingTouch() then
@@ -5499,7 +5827,7 @@ function Window:_attachTooltip(element, frame)
                 connection:Disconnect()
             end
         end
-    end)())
+    end)()
 end
 
 -- While dragging, a stand-in follows the pointer while the window stays put,
@@ -5528,7 +5856,7 @@ local function makeSkeleton(window)
         for key in pairs(shown) do
             hidden[key] = 1
         end
-        table.insert(parts, { Object = object, Shown = shown, Hidden = hidden })
+        parts[#parts + 1] = { Object = object, Shown = shown, Hidden = hidden }
     end
     local function brackets(length, inset)
         for _, spot in ipairs({ Vector2.new(0, 0), Vector2.new(1, 0), Vector2.new(0, 1), Vector2.new(1, 1) }) do
@@ -5607,7 +5935,7 @@ function Window:_enableDrag()
         skeleton, fadeSkeleton = nil, nil
     end
 
-    table.insert(self._connections, UserInputService.InputBegan:Connect(function(input)
+    self._connections[#self._connections + 1] = UserInputService.InputBegan:Connect(function(input)
         if not isPress(input) then
             return
         end
@@ -5628,9 +5956,9 @@ function Window:_enableDrag()
         dragging, moved = true, false
         pressPoint = point
         grabOffset = point - centre()
-    end))
+    end)
 
-    table.insert(self._connections, UserInputService.InputEnded:Connect(function(input)
+    self._connections[#self._connections + 1] = UserInputService.InputEnded:Connect(function(input)
         if not dragging then
             return
         end
@@ -5643,9 +5971,9 @@ function Window:_enableDrag()
                 self:_clampToScreen()
             end
         end
-    end))
+    end)
 
-    table.insert(self._frameSteps, function(deltaTime)
+    self._frameSteps[#self._frameSteps + 1] = function(deltaTime)
         if not dragging then
             return
         end
@@ -5675,7 +6003,7 @@ function Window:_enableDrag()
             local step = centre():Lerp(target, alpha)
             self.Root.Position = UDim2.fromOffset(step.X, step.Y)
         end
-    end)
+    end
 end
 
 -- One of Library.DragStyles; anything else falls back to "Outline".
@@ -5811,7 +6139,7 @@ local function orderedChildren(parent)
     local children = {}
     for _, child in ipairs(parent:GetChildren()) do
         if child:IsA("GuiObject") then
-            table.insert(children, child)
+            children[#children + 1] = child
         end
     end
     table.sort(children, function(a, b)
@@ -6702,7 +7030,7 @@ function Window:_createOpenButton(opts)
             grab = pointerPosition() - pill.AbsolutePosition
         end
     end)
-    table.insert(self._connections, UserInputService.InputChanged:Connect(function(input)
+    self._connections[#self._connections + 1] = UserInputService.InputChanged:Connect(function(input)
         if not dragging then
             return
         end
@@ -6717,15 +7045,15 @@ function Window:_createOpenButton(opts)
                 math.clamp(point.Y, 0, math.max(gui.AbsoluteSize.Y - pill.AbsoluteSize.Y, 0))
             )
         end
-    end))
-    table.insert(self._connections, UserInputService.InputEnded:Connect(function(input)
+    end)
+    self._connections[#self._connections + 1] = UserInputService.InputEnded:Connect(function(input)
         if dragging and isPress(input) then
             dragging = false
             if not moved then
                 self:Toggle()
             end
         end
-    end))
+    end)
 end
 
 -- Square floating button that minimizes and restores the window. Shown on
@@ -6805,7 +7133,7 @@ function Window:_createToggleButton(opts)
             tween(buttonScale, { Scale = 0.94 }, 0.18, Enum.EasingStyle.Quint)
         end
     end)
-    table.insert(self._connections, UserInputService.InputChanged:Connect(function(input)
+    self._connections[#self._connections + 1] = UserInputService.InputChanged:Connect(function(input)
         if not dragging or not isMove(input) then
             return
         end
@@ -6820,8 +7148,8 @@ function Window:_createToggleButton(opts)
                 math.clamp(point.Y, 0, math.max(gui.AbsoluteSize.Y - button.AbsoluteSize.Y, 0))
             )
         end
-    end))
-    table.insert(self._connections, UserInputService.InputEnded:Connect(function(input)
+    end)
+    self._connections[#self._connections + 1] = UserInputService.InputEnded:Connect(function(input)
         if not dragging or not isPress(input) then
             return
         end
@@ -6838,7 +7166,7 @@ function Window:_createToggleButton(opts)
         else
             self:Minimize()
         end
-    end))
+    end)
 end
 
 function Window:SetToggleButton(enabled)
@@ -6987,14 +7315,14 @@ function Window:_enableResize(minSize)
             lightGrip(false)
         end
     end)
-    table.insert(self._connections, UserInputService.InputEnded:Connect(function(input)
+    self._connections[#self._connections + 1] = UserInputService.InputEnded:Connect(function(input)
         if resizing and isPress(input) then
             resizing = false
             lightGrip(false)
         end
-    end))
+    end)
 
-    table.insert(self._frameSteps, function(deltaTime)
+    self._frameSteps[#self._frameSteps + 1] = function(deltaTime)
         if not self._resizeActive then
             return
         end
@@ -7025,7 +7353,7 @@ function Window:_enableResize(minSize)
             self:_fitToScreen()
             self:_clampToScreen()
         end
-    end)
+    end
 end
 
 -- The window's own size in pixels, before the UI scale and screen fit.
@@ -7214,7 +7542,7 @@ function Window:_applyFlags(data, silent)
             local element = Library.Flags[flag]
             if element and type(element.Set) == "function" then
                 if entryMatches(element, entry) then
-                    table.insert(queue, { Element = element, Entry = entry, Rank = table.find(order, element._type) or 0 })
+                    queue[#queue + 1] = { Element = element, Entry = entry, Rank = table.find(order, element._type) or 0 }
                 end
             elseif type(entry) == "table" then
                 self._pendingFlags[flag] = { Entry = entry, Silent = silent }
@@ -7266,7 +7594,7 @@ function Window:_configChanged()
 end
 
 function Window:OnConfigChanged(handler)
-    table.insert(self._configListeners, handler)
+    self._configListeners[#self._configListeners + 1] = handler
     return function()
         local index = table.find(self._configListeners, handler)
         if index then
@@ -7317,7 +7645,7 @@ local function base64Decode(text)
             return nil
         end
         local chunk = string.char(bit32.extract(n, 16, 8), bit32.extract(n, 8, 8), bit32.extract(n, 0, 8))
-        table.insert(out, chunk:sub(1, 3 - pad))
+        out[#out + 1] = chunk:sub(1, 3 - pad)
     end
     return table.concat(out)
 end
@@ -7507,7 +7835,7 @@ function Window:ListConfigs()
     for _, path in ipairs(paths) do
         local name = path:match("([^/\\]+)%.json$")
         if name then
-            table.insert(names, name)
+            names[#names + 1] = name
         end
     end
     table.sort(names, function(a, b)
@@ -7920,7 +8248,7 @@ function Library._watchDepends(window, element)
         end)
     end
     if not table.find(window._dependents, element) then
-        table.insert(window._dependents, element)
+        window._dependents[#window._dependents + 1] = element
     end
     Library._applyDepends(element, true)
 end
@@ -8278,7 +8606,7 @@ function Window:ListThemes()
     for _, path in ipairs(listfiles(themeFolder(self))) do
         local name = path:match("([^/\\]+)%.json$")
         if name then
-            table.insert(names, name)
+            names[#names + 1] = name
         end
     end
     table.sort(names)
@@ -8471,12 +8799,12 @@ function Window:ListBackgrounds()
             local name = path:match("([^/\]+)$")
             local ext = name and name:match("%.(%w+)$")
             if ext and Library._imageExtensions[ext:lower()] then
-                table.insert(files, name)
+                files[#files + 1] = name
             end
         end
         table.sort(files)
         for _, name in ipairs(files) do
-            table.insert(names, name)
+            names[#names + 1] = name
         end
     end
     return names
@@ -8999,7 +9327,7 @@ function Tab:Groupbox(opts, icon)
         _metrics = METRICS.Row,
         _items = {},
     }, Tab)
-    table.insert(self._groupboxes, group)
+    self._groupboxes[#self._groupboxes + 1] = group
     -- A groupbox named "Menu" gets the built-in "Minimize UI on Start" toggle,
     -- so existing scripts pick it up without calling CreateMinimizeOnStart.
     -- It lands above the first button (usually Unload), or at the end.
@@ -9322,7 +9650,7 @@ function Tab:Groupbox(opts, icon)
                 window:_closePopups()
             end)
         end
-        table.insert(window._popPanels, panel)
+        window._popPanels[#window._popPanels + 1] = panel
         box.Parent = holder
         if group._popWidth then
             width = math.max(group._popWidth, MIN_POP_WIDTH)
@@ -10016,8 +10344,8 @@ function Tab:Tabbox(opts)
             tabbox:SelectTab(page)
         end)
 
-        table.insert(tabbox.Tabs, page)
-        table.insert(owner._groupboxes, page)
+        tabbox.Tabs[#tabbox.Tabs + 1] = page
+        owner._groupboxes[#owner._groupboxes + 1] = page
         relayoutButtons()
         if not tabbox.Current then
             tabbox:SelectTab(page)
@@ -10107,7 +10435,7 @@ function Tab:ButtonRow(opts)
             spec = { Name = spec }
         end
         local text = spec.Name or spec.Title or "Button"
-        table.insert(names, text)
+        names[#names + 1] = text
         local button, text_ = softButton(holder, text, {
             Position = UDim2.new((index - 1) / count, (index - 1) * 6 / count, 0, 0),
             Size = UDim2.new(1 / count, -6 * (count - 1) / count, 1, 0),
@@ -10398,10 +10726,10 @@ function Tab:ConfigManager(opts)
     list = pickList(host, names, table.find(names, initial) and initial or nil, opts.Rows, function(name)
         local tags = {}
         if name == window.LoadedConfig then
-            table.insert(tags, "loaded")
+            tags[#tags + 1] = "loaded"
         end
         if name == window:GetAutoload() then
-            table.insert(tags, "auto")
+            tags[#tags + 1] = "auto"
         end
         return table.concat(tags, " · ")
     end, function(name)
@@ -10709,7 +11037,7 @@ function Tab:ConfigManager(opts)
         end
     end)
     status._listeners = status._listeners or {}
-    table.insert(status._listeners, disconnect)
+    status._listeners[#status._listeners + 1] = disconnect
 
     refreshStatus()
     return manager
@@ -10725,19 +11053,19 @@ local function presetNames()
     local names, seen = {}, {}
     for _, name in ipairs(PRESET_ORDER) do
         if Library.ThemePresets[name] then
-            table.insert(names, name)
+            names[#names + 1] = name
             seen[name] = true
         end
     end
     local extra = {}
     for name in pairs(Library.ThemePresets) do
         if not seen[name] then
-            table.insert(extra, name)
+            extra[#extra + 1] = name
         end
     end
     table.sort(extra)
     for _, name in ipairs(extra) do
-        table.insert(names, name)
+        names[#names + 1] = name
     end
     return names
 end
@@ -11106,11 +11434,11 @@ function Tab:ThemeManager(opts)
                     end)
                 end,
             })
-            table.insert(Library._themeListeners, function()
+            Library._themeListeners[#Library._themeListeners + 1] = function()
                 if picker.Value ~= Theme[key] then
                     picker:Set(Theme[key], true)
                 end
-            end)
+            end
         end
     end
 
@@ -11224,10 +11552,10 @@ function Tab:ThemeManager(opts)
 
     -- A reset wipes the themes folder, so drop the stale list.
     window._workspaceListeners = window._workspaceListeners or {}
-    table.insert(window._workspaceListeners, function()
+    window._workspaceListeners[#window._workspaceListeners + 1] = function()
         themes:Set(nil, true)
         manager:Refresh()
-    end)
+    end
 
     refreshStatus()
     return manager
@@ -11378,12 +11706,10 @@ function Tab:Status(opts)
             })
             corner(dot, UDim.new(1, 0))
             if opts.Pulse ~= false then
-                pcall(function()
-                    TweenService:Create(pulse, TweenInfo.new(1.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, -1), {
-                        Size = UDim2.fromOffset(20, 20),
-                        BackgroundTransparency = 1,
-                    }):Play()
-                end)
+                __flowTweenCreate(pulse, 1.4, {
+                    Size = UDim2.fromOffset(20, 20),
+                    BackgroundTransparency = 1,
+                }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, -1):Play()
             else
                 pulse.Visible = false
             end
@@ -11553,9 +11879,9 @@ function Tab:Status(opts)
     if type(opts.Update) == "function" then
         local rate = math.max(tonumber(opts.UpdateRate) or 1, 0.05)
         local running = true
-        table.insert(handle._listeners, function()
+        handle._listeners[#handle._listeners + 1] = function()
             running = false
-        end)
+        end
         task.spawn(function()
             while running and frame.Parent do
                 local ok, value, extra = isolatedCall(opts.Update)
@@ -11580,13 +11906,13 @@ function Tab:Status(opts)
         end
     end
     if opts.Pin then
-        table.insert(window._pinned, handle)
-        table.insert(handle._listeners, function()
+        window._pinned[#window._pinned + 1] = handle
+        handle._listeners[#handle._listeners + 1] = function()
             local index = table.find(window._pinned, handle)
             if index then
                 table.remove(window._pinned, index)
             end
-        end)
+        end
     end
 
     render(false)
@@ -11878,7 +12204,7 @@ function Tab:StatusList(opts)
     end)
 
     local emptyConnection = empty:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
-    table.insert(handle._listeners, function()
+    handle._listeners[#handle._listeners + 1] = function()
         handle._destroyed = true
         emptyConnection:Disconnect()
         for _, row in ipairs(rowObjects) do
@@ -11886,7 +12212,7 @@ function Tab:StatusList(opts)
                 connection:Disconnect()
             end
         end
-    end)
+    end
 
     -- Refreshes only while someone can see it: window open and not minimized,
     -- its tab and sub tab showing, and neither it nor its groupbox hidden.
@@ -11912,9 +12238,9 @@ function Tab:StatusList(opts)
 
     if type(opts.Update) == "function" then
         local alive = true
-        table.insert(handle._listeners, function()
+        handle._listeners[#handle._listeners + 1] = function()
             alive = false
-        end)
+        end
         task.defer(function()
             local first = true
             while alive and frame.Parent do
@@ -12487,7 +12813,7 @@ function Tab:Table(opts)
                     local text = display(columnValue(item.Row, column), column, item.Row)
                     text = string.lower((string.gsub(text, "<[^>]->", "")))
                     if string.find(text, query, 1, true) then
-                        table.insert(shown, item)
+                        shown[#shown + 1] = item
                         break
                     end
                 end
@@ -12768,7 +13094,7 @@ function Tab:Table(opts)
                         keys[option] = key
                     end
                     if string.find(key, query, 1, true) then
-                        table.insert(pickerShown, option)
+                        pickerShown[#pickerShown + 1] = option
                     end
                 end
             end
@@ -13285,7 +13611,7 @@ function Tab:Table(opts)
                     render()
                 end)
             end
-            table.insert(headerCells, { Frame = cell, Label = text, Arrow = arrow, Column = column })
+            headerCells[#headerCells + 1] = { Frame = cell, Label = text, Arrow = arrow, Column = column }
         end
         paintHeader()
     end
@@ -13293,14 +13619,14 @@ function Tab:Table(opts)
     function handle:SetColumns(list)
         table.clear(columns)
         if opts.Rank then
-            table.insert(columns, { Name = "#", Rank = true, Width = TOUCH and 40 or 36, Sortable = false })
+            columns[#columns + 1] = { Name = "#", Rank = true, Width = TOUCH and 40 or 36, Sortable = false }
         end
         for index, column in ipairs(type(list) == "table" and list or {}) do
             if type(column) ~= "table" then
                 column = { Name = tostring(column) }
             end
             local name = column.Name or column.Title or ("Column " .. index)
-            table.insert(columns, {
+            columns[#columns + 1] = {
                 Name = name,
                 Key = column.Key or name,
                 Index = index,
@@ -13320,10 +13646,10 @@ function Tab:Table(opts)
                 SearchAfter = column.SearchAfter,
                 SearchPlaceholder = column.SearchPlaceholder,
                 MaxRows = column.MaxRows,
-            })
+            }
         end
         if canRemove then
-            table.insert(columns, { Name = "", Remove = true, Width = TOUCH and 30 or 26, Sortable = false })
+            columns[#columns + 1] = { Name = "", Remove = true, Width = TOUCH and 30 or 26, Sortable = false }
         end
         closePicker()
         sortKey = nil
@@ -13392,7 +13718,7 @@ function Tab:Table(opts)
         if tonumber(position) then
             table.insert(handle.Rows, math.clamp(math.floor(position), 1, #handle.Rows + 1), row)
         else
-            table.insert(handle.Rows, row)
+            handle.Rows[#handle.Rows + 1] = row
         end
         render()
         return #handle.Rows
@@ -13494,7 +13820,7 @@ function Tab:Table(opts)
             if searchBox then
                 searchBox.Text = ""
             end
-            table.insert(handle.Rows, handle:NewRow())
+            handle.Rows[#handle.Rows + 1] = handle:NewRow()
             handle:_edited()
             task.defer(function()
                 body.CanvasPosition = Vector2.new(0, 1e7)
@@ -13642,7 +13968,7 @@ function Tab:Log(opts)
         local follow = atEnd()
         counter += 1
         local entry = { Text = tostring(text == nil and "" or text), Color = color, Time = os.time() }
-        table.insert(handle.Entries, entry)
+        handle.Entries[#handle.Entries + 1] = entry
         lines[entry] = label({
             Size = UDim2.new(1, 0, 0, lineHeight),
             AutomaticSize = Enum.AutomaticSize.Y,
@@ -13930,7 +14256,7 @@ function Tab:SubTab(opts, icon)
         self:SelectSubTab(sub)
     end)
 
-    table.insert(self._subTabs, sub)
+    self._subTabs[#self._subTabs + 1] = sub
     if index == 1 then
         self:SelectSubTab(sub, true)
     end
@@ -14054,7 +14380,7 @@ function Window:_searchResults(query)
         -- Name starts first, then word starts, then anywhere inside a word.
         entry.Rank = at == 1 and 0 or (string.find(string.sub(name, at - 1, at - 1), "[%s%p]") and 1 or 2)
         entry.Order = #results + 1
-        table.insert(results, entry)
+        results[#results + 1] = entry
     end
     local function shown(element)
         return not element._destroyed
@@ -14658,7 +14984,7 @@ function Window:_buildSearch(content)
                     choose(result)
                 end
             end)
-            table.insert(rows, { Button = button, Icon = image })
+            rows[#rows + 1] = { Button = button, Icon = image }
         end
         noResults.Visible = #rows == 0
         list.CanvasSize = UDim2.fromOffset(0, math.max(#rows, 1) * (rowHeight + 2) - 2)
@@ -14738,12 +15064,12 @@ end
 -- home tab. The privacy switches hide them everywhere at once.
 
 function Window:_trackName(textLabel, kind)
-    table.insert(self._identity.Names, { Label = textLabel, Kind = kind })
+    self._identity.Names[#self._identity.Names + 1] = { Label = textLabel, Kind = kind }
     self:_renderIdentity()
 end
 
 function Window:_trackAvatar(image, placeholder)
-    table.insert(self._identity.Avatars, { Image = image, Placeholder = placeholder })
+    self._identity.Avatars[#self._identity.Avatars + 1] = { Image = image, Placeholder = placeholder }
     self:_renderIdentity(true)
 end
 
@@ -14921,7 +15247,7 @@ local function hopServers(window, order, pick, title)
             if type(server) == "table" and server.id ~= game.JobId then
                 local playing, capacity = tonumber(server.playing), tonumber(server.maxPlayers)
                 if playing and capacity and playing < capacity then
-                    table.insert(candidates, server)
+                    candidates[#candidates + 1] = server
                 end
             end
         end
@@ -15259,7 +15585,7 @@ function Window:_homeGraph(parent, order, icon, title, ceiling, unit)
     end
     local function push(sample, color)
         setValue(sample)
-        table.insert(samples, sample)
+        samples[#samples + 1] = sample
         if #samples > COUNT then
             table.remove(samples, 1)
         end
@@ -15525,21 +15851,21 @@ end
 function Window:_homeLinks(parent, opts, order)
     local links = {}
     if opts.Discord then
-        table.insert(links, {
+        links[#links + 1] = {
             Icon = opts.DiscordIcon or "message-circle",
             Title = opts.DiscordTitle or "Community",
             Text = opts.Discord,
-        })
+        }
     end
     if opts.Website then
-        table.insert(links, {
+        links[#links + 1] = {
             Icon = opts.WebsiteIcon or "globe",
             Title = opts.WebsiteTitle or "Website",
             Text = opts.Website,
-        })
+        }
     end
     for _, link in ipairs(opts.Links or {}) do
-        table.insert(links, link)
+        links[#links + 1] = link
     end
     local features = opts.Features
     if #links == 0 and features == false then
@@ -15723,7 +16049,7 @@ function Window:_featureGroups()
                         Path = path,
                         Result = { Tab = tab, Sub = sub, Target = element, Group = box },
                     }
-                    table.insert(group.Items, item)
+                    group.Items[#group.Items + 1] = item
                     byName[string.lower(name)] = byName[string.lower(name)] or item
                 end
                 local function addElement(element, box, path)
@@ -15752,7 +16078,7 @@ function Window:_featureGroups()
                 end
             end
             if #group.Items > 0 then
-                table.insert(found, group)
+                found[#found + 1] = group
             end
         end
     end
@@ -15784,15 +16110,15 @@ function Window:_featureGroups()
         if type(entry) == "table" and type(entry.Items) == "table" then
             local group = { Name = tostring(entry.Name or entry.Title or "Features"), Icon = entry.Icon, Items = {} }
             for _, item in ipairs(entry.Items) do
-                table.insert(group.Items, customItem(item))
+                group.Items[#group.Items + 1] = customItem(item)
             end
-            table.insert(groups, group)
+            groups[#groups + 1] = group
         else
             if not loose then
                 loose = { Name = self._featuresTitle or "Features", Items = {} }
-                table.insert(groups, loose)
+                groups[#groups + 1] = loose
             end
-            table.insert(loose.Items, customItem(entry))
+            loose.Items[#loose.Items + 1] = customItem(entry)
         end
     end
     return groups
@@ -16144,9 +16470,9 @@ function Window:ShowFeatures()
                 end
                 safeCall(item.Callback)
             end)
-            table.insert(section.Rows, { Frame = row, Key = string.lower(item.Name .. " " .. (sub or "")) })
+            section.Rows[#section.Rows + 1] = { Frame = row, Key = string.lower(item.Name .. " " .. (sub or "")) }
         end
-        table.insert(sections, section)
+        sections[#sections + 1] = section
     end
 
     searchBox:GetPropertyChangedSignal("Text"):Connect(function()
@@ -16290,12 +16616,12 @@ function Window:_homeStats(list, opts, order, tab)
             values.Friends.Text = tostring(total)
         end
         task.spawn(recount)
-        table.insert(self._connections, Players.PlayerAdded:Connect(function()
+        self._connections[#self._connections + 1] = Players.PlayerAdded:Connect(function()
             task.spawn(recount)
-        end))
-        table.insert(self._connections, Players.PlayerRemoving:Connect(function()
+        end)
+        self._connections[#self._connections + 1] = Players.PlayerRemoving:Connect(function()
             task.defer(recount)
-        end))
+        end)
     end
 
     local session = values.Session or values.Uptime
@@ -16665,7 +16991,7 @@ function Window:Tab(opts, icon)
     if not self._introDone then
         button.Visible = false
     end
-    table.insert(self.Tabs, tab)
+    self.Tabs[#self.Tabs + 1] = tab
     if #self.Tabs == 1 then
         task.defer(function()
             if not self.CurrentTab then
@@ -16729,7 +17055,7 @@ function Window:Dialog(opts)
         image.ImageTransparency = 1
         holder.ZIndex = 42
         image.ZIndex = 42
-        table.insert(fading, { image, "ImageTransparency", 0 })
+        fading[#fading + 1] = { image, "ImageTransparency", 0 }
         titleOffset = 24
     end
     local title = label({
@@ -16741,7 +17067,7 @@ function Window:Dialog(opts)
         ZIndex = 42,
         Parent = card,
     })
-    table.insert(fading, { title, "TextTransparency", 0 })
+    fading[#fading + 1] = { title, "TextTransparency", 0 }
 
     local contentHeight = 0
     if opts.Content then
@@ -16760,7 +17086,7 @@ function Window:Dialog(opts)
             ZIndex = 42,
             Parent = card,
         })
-        table.insert(fading, { content, "TextTransparency", 0 })
+        fading[#fading + 1] = { content, "TextTransparency", 0 }
         contentHeight = math.max(content.TextBounds.Y, 16) + 6
         content:GetPropertyChangedSignal("TextBounds"):Connect(function()
             local newHeight = math.max(content.TextBounds.Y, 16) + 6
@@ -16845,9 +17171,9 @@ function Window:Dialog(opts)
         })
         local restBg = primary and 0.12 or 0
         local restStroke = primary and 0.4 or 0
-        table.insert(fading, { buttonFrame, "BackgroundTransparency", restBg })
-        table.insert(fading, { buttonStroke, "Transparency", restStroke })
-        table.insert(fading, { text, "TextTransparency", 0 })
+        fading[#fading + 1] = { buttonFrame, "BackgroundTransparency", restBg }
+        fading[#fading + 1] = { buttonStroke, "Transparency", restStroke }
+        fading[#fading + 1] = { text, "TextTransparency", 0 }
         buttonFrame.MouseEnter:Connect(function()
             if closed then
                 return
@@ -16910,7 +17236,7 @@ end
 
 function Window:_listen(kind, handler, owner)
     local list = self._inputListeners[kind]
-    table.insert(list, handler)
+    list[#list + 1] = handler
     local function disconnect()
         for index, entry in ipairs(list) do
             if entry == handler then
@@ -16921,7 +17247,7 @@ function Window:_listen(kind, handler, owner)
     end
     if owner then
         owner._listeners = owner._listeners or {}
-        table.insert(owner._listeners, disconnect)
+        owner._listeners[#owner._listeners + 1] = disconnect
     end
     return disconnect
 end
@@ -17453,7 +17779,7 @@ local function seedParticle(kind, particle, width, height, anywhere)
         if not definition.List then
             definition.List = {}
             for _, code in utf8.codes(definition.Glyphs) do
-                table.insert(definition.List, utf8.char(code))
+                definition.List[#definition.List + 1] = utf8.char(code)
             end
         end
         local list = definition.List
@@ -17574,9 +17900,9 @@ function Window:_buildBackdrop(opts)
     self.WeatherMode = "Screen"
     self:SetWeatherMode(opts.Mode)
     self:_rebuildWeather()
-    table.insert(self._frameSteps, function(deltaTime)
+    self._frameSteps[#self._frameSteps + 1] = function(deltaTime)
         self:_stepBackdrop(deltaTime)
-    end)
+    end
 end
 
 -- The area the particles cover, in the field's own (unscaled) units.
@@ -17664,7 +17990,7 @@ function Window:_rebuildWeather()
         end
         local particle = { Label = instance, Property = property }
         seedParticle(self.Weather, particle, size.X, size.Y, true)
-        table.insert(self._weatherParticles, particle)
+        self._weatherParticles[#self._weatherParticles + 1] = particle
     end
 end
 
@@ -18692,7 +19018,7 @@ function Window:_buildMiniBar()
         end
         island.Position = UDim2.fromOffset(spot.X, spot.Y)
     end)
-    table.insert(self._connections, UserInputService.InputEnded:Connect(function(input)
+    self._connections[#self._connections + 1] = UserInputService.InputEnded:Connect(function(input)
         if not isPress(input) then
             return
         end
@@ -18718,13 +19044,13 @@ function Window:_buildMiniBar()
                 end
             end)
         end
-    end))
+    end)
     -- Keeps the island on screen when the viewport changes size.
-    table.insert(self._connections, gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+    self._connections[#self._connections + 1] = gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
         if island.Visible and not dragging then
             placeIsland(Vector2.new(island.Size.X.Offset, island.Size.Y.Offset), 0)
         end
-    end))
+    end)
     hit.MouseButton1Click:Connect(function()
         if dragged then
             dragged = false
@@ -18910,7 +19236,7 @@ function Window:_buildMiniBar()
         local names = {}
         for _, element in pairs(Library.Flags) do
             if element._type == "Toggle" and element.Value == true and element._searchName ~= "" then
-                table.insert(names, element._searchName)
+                names[#names + 1] = element._searchName
             end
         end
         table.sort(names)
@@ -18958,7 +19284,7 @@ function Window:_buildMiniBar()
         local list = {}
         for _, handle in ipairs(self._pinned) do
             if (not handle._isShown or handle:_isShown()) and #list < Mini.Pinned then
-                table.insert(list, handle)
+                list[#list + 1] = handle
             end
         end
         rowsHolder.Visible = false
@@ -19436,7 +19762,7 @@ function Window:Notify(opts)
     task.delay(duration, dismiss)
     closeButton.MouseButton1Click:Connect(dismiss)
 
-    table.insert(self._toasts, dismiss)
+    self._toasts[#self._toasts + 1] = dismiss
     while #self._toasts > self.MaxNotifications do
         local oldest = table.remove(self._toasts, 1)
         oldest()
@@ -19584,11 +19910,11 @@ local function runTrusted(fn, ...)
     local args = table.pack(...)
     local result = nil
     local timedOut = false
-    table.insert(trustedQueue, function()
+    trustedQueue[#trustedQueue + 1] = function()
         if not timedOut then
             result = table.pack(pcall(fn, table.unpack(args, 1, args.n)))
         end
-    end)
+    end
     local deadline = os.clock() + 5
     while result == nil do
         if os.clock() > deadline then
